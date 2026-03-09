@@ -34,7 +34,7 @@ class MetatomicDriver(Dummy_driver):
     library.
 
     Command-line:
-        i-pi-py_driver -m metatomic -o template=template.xyz,model=model.json [...]
+        i-pi-py_driver -m metatomic -o template=template.xyz,model=model.json[,neighbor_list_skin=0.5] [...]
 
     Parameters:
         :param template: string, filename of an ASE-readable structure file to
@@ -63,6 +63,9 @@ class MetatomicDriver(Dummy_driver):
         :param uncertainty_threshold: float, optional, whether the model should
             estimate uncertainty and warn whenever it exceeds a selected threshold
             (in eV/atom)
+        :param neighbor_list_skin: float, optional, extra distance (in Angstrom)
+            for Verlet neighbor list caching. When > 0, spatial searches are skipped
+            when atoms have moved less than skin/2 since the last rebuild.
     """
 
     def __init__(
@@ -77,6 +80,7 @@ class MetatomicDriver(Dummy_driver):
         non_conservative=False,
         energy_variant=None,
         non_conservative_variant=None,
+        neighbor_list_skin=0.0,
         uncertainty_variant=None,
         uncertainty_threshold=0.0,
         *args,
@@ -108,6 +112,8 @@ class MetatomicDriver(Dummy_driver):
         self.force_virial_ensemble = force_virial_ensemble
         self.non_conservative = non_conservative
         self.template = template
+        self._nl_skin = float(neighbor_list_skin)
+        self._verlet_cache = {}
 
         # Determine suffixes for different model outputs
         self.energy_suffix = "" if energy_variant is None else f"/{energy_variant}"
@@ -295,9 +301,18 @@ class MetatomicDriver(Dummy_driver):
         system = mta.System(self._types, positions, cell, pbc)
 
         # Compute neighbor lists using vesin
-        vesin_metatomic.compute_requested_neighbors(
-            system, system_length_unit="Angstrom", model=model
-        )
+        if self._nl_skin > 0:
+            vesin_metatomic.compute_requested_neighbors_with_skin(
+                system,
+                system_length_unit="Angstrom",
+                model=model,
+                skin=self._nl_skin,
+                verlet_cache=self._verlet_cache,
+            )
+        else:
+            vesin_metatomic.compute_requested_neighbors(
+                system, system_length_unit="Angstrom", model=model
+            )
         system = system.to(device)
 
         return system, strain
